@@ -1,0 +1,26 @@
+[package]
+name = "construct-screens"
+description = "The Konstruct terminal screens, drawn with Ratatui"
+license = "MPL-2.0"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/konstruct-msg/construct-tui"
+
+[features]
+default = ["post-quantum"]
+post-quantum = ["construct-client/post-quantum"]
+
+# The terminal shell supplies input and the drawing surface.
+[dependencies]
+construct-client = { path = "../../../construct-client/crates/construct-client" }
+ratatui = "0.30"
+qrcode = { version = "0.14", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["std"] }
+uuid = { version = "1", features = ["v4"] }
+unicode-width = "0.2"
+tracing = "0.1"

@@ -1,9 +1,9 @@
 # AGENTS.md — construct-tui
 
 Terminal shell of the Konstruct client: Rust + Ratatui, binary `konstruct`. Crate, git repo and
-config directory stay `construct-tui` on purpose. Since 2026-10-23 the repo holds only the
-terminal (`src/main.rs`, `src/tui.rs`, `src/event.rs`); the client layer and the screens live in
-[`construct-client`](https://github.com/konstruct-msg/construct-client), checked out next to it.
+config directory stay `construct-tui` on purpose. The terminal shell lives in `src/` and its
+Ratatui screens in `crates/construct-screens`. The client layer lives in the sibling
+[`construct-client`](https://github.com/konstruct-msg/construct-client) repository.
 Behind iOS; **not** a production-usable messenger. Protocol behaviour comes from
 `construct-messenger`, not from this tree or the archived April 2026 TUI guide.
 

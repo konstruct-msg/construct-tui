@@ -1,3 +1,7 @@
+[workspace]
+resolver = "3"
+members = ["crates/construct-screens"]
+
 [package]
 name = "construct-tui"
 license = "MPL-2.0"
@@ -15,10 +19,9 @@ default = ["post-quantum"]
 post-quantum = ["construct-client/post-quantum", "construct-screens/post-quantum"]
 
 [dependencies]
-# Everything but the terminal lives in construct-client, checked out next to this repository:
-# the client layer (account, keys, the core, the stream, storage) and the screens.
+# The client layer lives in the sibling construct-client repository.
 construct-client = { path = "../construct-client/crates/construct-client" }
-construct-screens = { path = "../construct-client/crates/construct-screens" }
+construct-screens = { path = "crates/construct-screens" }
 
 # The terminal. The same crossterm as ratatui's, so key events are one type.
 ratatui = "0.30"
