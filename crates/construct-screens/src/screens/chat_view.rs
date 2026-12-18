@@ -1,6 +1,6 @@
 use crate::{
-    screens::components::{Bubble, BubbleSize, Composer, DayDivider, Delivery, Scrollbar},
-    theme::{Metrics, ThemeMode, Tone},
+    screens::components::{Bubble, Composer, DayDivider, Delivery, Scrollbar},
+    theme::{Metrics, ThemeMode},
     ui,
 };
 use ratatui::{
@@ -32,8 +32,19 @@ pub struct ChatViewPane {
     pub focused: bool,
     pub compose_focused: bool,
     pub theme: ThemeMode,
-    /// How many messages to skip from the bottom (0 = show latest).
+    /// Rows below the viewport, counted from the bottom of the transcript.
     scroll_offset: usize,
+    max_scroll: usize,
+    viewport_height: usize,
+    pending_messages: usize,
+    last_size: Option<(u16, u16)>,
+    anchor: Option<ScrollAnchor>,
+}
+
+struct ScrollAnchor {
+    message_id: String,
+    row: usize,
+    height: usize,
 }
 
 impl ChatViewPane {
@@ -46,6 +57,11 @@ impl ChatViewPane {
             compose_focused: false,
             theme: ThemeMode::default(),
             scroll_offset: 0,
+            max_scroll: 0,
+            viewport_height: 1,
+            pending_messages: 0,
+            last_size: None,
+            anchor: None,
         }
     }
 
@@ -61,34 +77,38 @@ impl ChatViewPane {
         std::mem::take(&mut self.compose)
     }
 
-    /// Scroll up by `n` messages (older messages).
+    /// Scroll toward older rows.
     pub fn scroll_up(&mut self, n: usize) {
-        let max_offset = self.messages.len().saturating_sub(1);
-        self.scroll_offset = (self.scroll_offset + n).min(max_offset);
+        self.scroll_offset = self.scroll_offset.saturating_add(n).min(self.max_scroll);
     }
 
-    /// Scroll down by `n` messages (newer messages).
+    /// Scroll toward newer rows.
     pub fn scroll_down(&mut self, n: usize) {
         self.scroll_offset = self.scroll_offset.saturating_sub(n);
     }
 
-    /// Jump to the oldest message.
-    pub fn scroll_to_top(&mut self) {
-        self.scroll_offset = self.messages.len().saturating_sub(1);
+    pub fn page_up(&mut self) {
+        self.scroll_up(self.viewport_height.saturating_sub(1).max(1));
     }
 
-    /// Jump to the latest message (default view).
+    pub fn page_down(&mut self) {
+        self.scroll_down(self.viewport_height.saturating_sub(1).max(1));
+    }
+
+    pub fn scroll_to_top(&mut self) {
+        self.scroll_offset = self.max_scroll;
+    }
+
     pub fn scroll_to_bottom(&mut self) {
         self.scroll_offset = 0;
+        self.pending_messages = 0;
+        self.anchor = None;
     }
 
-    /// Reset scroll when a new message arrives (auto-scroll to bottom, unless the user scrolled up).
+    /// Keep the visible rows in place when messages arrive while reading history.
     pub fn on_new_message(&mut self) {
-        if self.scroll_offset == 0 {
-            // Already at bottom — keep it that way.
-        } else {
-            // User is reading history — don't auto-scroll, just bump offset so they stay in place.
-            self.scroll_offset += 1;
+        if self.scroll_offset > 0 {
+            self.pending_messages = self.pending_messages.saturating_add(1);
         }
     }
 }
@@ -153,31 +173,14 @@ impl Widget for &mut ChatViewPane {
             .width
             .saturating_sub(m.panel_pad_x.saturating_mul(2) + scrollbar_w);
 
-        let (viewport_y, viewport_h) = if self.scroll_offset > 0 && msg_area.height > m.rule_height
-        {
-            let hint = format!(
-                "{} {} older  PgUp/PgDn  End=latest",
-                g.arrow_up, self.scroll_offset
-            );
-            let hint = ui::truncate(&hint, content_w as usize);
-            Paragraph::new(Line::from(Span::styled(hint, t.tone(Tone::Warn)))).render(
-                Rect {
-                    x: content_x,
-                    y: msg_area.y,
-                    width: content_w,
-                    height: m.rule_height,
-                },
-                buf,
-            );
-            (
-                msg_area.y + m.rule_height,
-                msg_area.height.saturating_sub(m.rule_height),
-            )
-        } else {
-            (msg_area.y, msg_area.height)
-        };
+        let viewport_y = msg_area.y;
+        let viewport_h = msg_area.height;
+        self.viewport_height = usize::from(viewport_h).max(1);
 
         if self.messages.is_empty() && viewport_h > 0 {
+            self.scroll_offset = 0;
+            self.max_scroll = 0;
+            self.pending_messages = 0;
             let placeholder = format!("No messages yet{}", g.ellipsis);
             let line = Line::from(Span::styled(placeholder, t.faint()));
             Paragraph::new(line).render(
@@ -190,48 +193,77 @@ impl Widget for &mut ChatViewPane {
                 buf,
             );
         } else if content_w > 0 && viewport_h > 0 {
-            let total = self.messages.len();
-            let end = total.saturating_sub(self.scroll_offset);
-            let entries = transcript_entries(&self.messages[..end], ui::now_ms());
+            let now = ui::now_ms();
+            let entries = transcript_entries(&self.messages, now);
             let max_bubble = bubble_budget(content_w, &m);
-
-            let heights: Vec<u16> = entries
+            let heights: Vec<usize> = entries
                 .iter()
                 .map(|entry| match entry {
-                    TranscriptEntry::Day(_) => m.rule_height.max(1),
+                    TranscriptEntry::Day(_) => usize::from(m.rule_height.max(1)),
                     TranscriptEntry::Message(message) => {
                         bubble_for(message, self.theme).measure(max_bubble).height
                     }
                 })
                 .collect();
-
-            // Lay the transcript out from the bottom up so the newest message is always the
-            // one that stays visible.
-            let mut used = 0u16;
-            let mut first = entries.len();
-            for index in (0..entries.len()).rev() {
-                let h = heights[index];
-                let needed = if used == 0 {
-                    h
-                } else {
-                    h.saturating_add(m.gap_sm)
-                };
-                if used.saturating_add(needed) > viewport_h && used > 0 {
-                    break;
-                }
-                used = used.saturating_add(needed);
-                first = index;
+            let gap = usize::from(m.gap_sm);
+            let total = heights
+                .iter()
+                .sum::<usize>()
+                .saturating_add(gap.saturating_mul(heights.len().saturating_sub(1)));
+            if self.pending_messages > 0 && self.scroll_offset > 0 {
+                let old_count = self.messages.len().saturating_sub(self.pending_messages);
+                let old_entries = transcript_entries(&self.messages[..old_count], now);
+                let old_heights = old_entries
+                    .iter()
+                    .map(|entry| match entry {
+                        TranscriptEntry::Day(_) => usize::from(m.rule_height.max(1)),
+                        TranscriptEntry::Message(message) => {
+                            bubble_for(message, self.theme).measure(max_bubble).height
+                        }
+                    })
+                    .sum::<usize>();
+                let old_total = old_heights
+                    .saturating_add(gap.saturating_mul(old_entries.len().saturating_sub(1)));
+                self.scroll_offset = self
+                    .scroll_offset
+                    .saturating_add(total.saturating_sub(old_total));
             }
-
-            let mut y = viewport_y + viewport_h.saturating_sub(used);
-            for (index, entry) in entries.iter().enumerate().skip(first) {
-                if y >= viewport_y + viewport_h {
-                    break;
+            self.pending_messages = 0;
+            self.max_scroll = total.saturating_sub(viewport_h as usize);
+            self.scroll_offset = self.scroll_offset.min(self.max_scroll);
+            let size = (content_w, viewport_h);
+            if self.scroll_offset > 0
+                && self.last_size.is_some_and(|old| old != size)
+                && let Some(anchor) = &self.anchor
+            {
+                let mut start = 0usize;
+                for (entry, &height) in entries.iter().zip(&heights) {
+                    if let TranscriptEntry::Message(message) = entry
+                        && message.id == anchor.message_id
+                    {
+                        let row = anchor.row.saturating_mul(height) / anchor.height.max(1);
+                        let top = start.saturating_add(row.min(height.saturating_sub(1)));
+                        self.scroll_offset = self.max_scroll.saturating_sub(top);
+                        break;
+                    }
+                    start = start.saturating_add(height).saturating_add(gap);
                 }
-                let h = heights[index];
-                match entry {
-                    TranscriptEntry::Day(label) => {
-                        DayDivider {
+            }
+            self.last_size = Some(size);
+            let top = self.max_scroll - self.scroll_offset;
+            let bottom = top.saturating_add(viewport_h as usize);
+            let padding = (viewport_h as usize).saturating_sub(total);
+            let mut start = 0usize;
+            self.anchor = None;
+            for (entry, &height) in entries.iter().zip(&heights) {
+                let end = start.saturating_add(height);
+                let visible_start = start.max(top);
+                let visible_end = end.min(bottom);
+                if visible_start < visible_end {
+                    let y = viewport_y + (padding + visible_start - top) as u16;
+                    let visible_height = (visible_end - visible_start) as u16;
+                    match entry {
+                        TranscriptEntry::Day(label) => DayDivider {
                             label,
                             theme: self.theme,
                         }
@@ -240,44 +272,53 @@ impl Widget for &mut ChatViewPane {
                                 x: content_x,
                                 y,
                                 width: content_w,
-                                height: m.rule_height.max(1).min(viewport_y + viewport_h - y),
+                                height: visible_height,
                             },
                             buf,
-                        );
-                    }
-                    TranscriptEntry::Message(message) => {
-                        let bubble = bubble_for(message, self.theme);
-                        let BubbleSize { width, height } = bubble.measure(max_bubble);
-                        let x = if message.kind == MessageKind::Sent {
-                            content_x + content_w.saturating_sub(width)
-                        } else {
-                            content_x
-                        };
-                        bubble.render(
-                            Rect {
-                                x,
-                                y,
-                                width,
-                                height: height.min(viewport_y + viewport_h - y),
-                            },
-                            buf,
-                        );
+                        ),
+                        TranscriptEntry::Message(message) => {
+                            if self.anchor.is_none() {
+                                self.anchor = Some(ScrollAnchor {
+                                    message_id: message.id.clone(),
+                                    row: visible_start - start,
+                                    height,
+                                });
+                            }
+                            let bubble = bubble_for(message, self.theme);
+                            let width = bubble.measure(max_bubble).width;
+                            let x = if message.kind == MessageKind::Sent {
+                                content_x + content_w.saturating_sub(width)
+                            } else {
+                                content_x
+                            };
+                            bubble.render_window(
+                                Rect {
+                                    x,
+                                    y,
+                                    width,
+                                    height: visible_height,
+                                },
+                                buf,
+                                visible_start - start,
+                            );
+                        }
                     }
                 }
-                y = y.saturating_add(h).saturating_add(m.gap_sm);
+                if start >= bottom {
+                    break;
+                }
+                start = end.saturating_add(gap);
             }
-
-            let visible_entries = entries.len().saturating_sub(first);
-            if entries.len() > visible_entries && scrollbar_w > 0 {
+            if scrollbar_w > 0 {
                 Scrollbar {
-                    position: first,
-                    content_len: entries.len(),
-                    viewport_len: visible_entries,
+                    position: top,
+                    content_len: total,
+                    viewport_len: viewport_h as usize,
                     theme: self.theme,
                 }
                 .render(
                     Rect {
-                        x: msg_area.right().saturating_sub(scrollbar_w),
+                        x: msg_area.right() - scrollbar_w,
                         y: viewport_y,
                         width: scrollbar_w,
                         height: viewport_h,
@@ -339,5 +380,120 @@ mod tests {
         assert_eq!(bubble_budget(100, &m), 72);
         assert_eq!(bubble_budget(15, &m), 14);
         assert_eq!(bubble_budget(8, &m), 8);
+    }
+
+    #[test]
+    fn a_message_taller_than_the_terminal_can_be_read_from_start_to_end() {
+        let mut pane = ChatViewPane::new("Alice");
+        let mut long = message("long", ui::now_ms());
+        long.text = (0..80).map(|i| format!("line-{i:02}\n")).collect();
+        pane.messages.push(long);
+        let area = Rect::new(0, 0, 80, 20);
+        let render = |pane: &mut ChatViewPane| {
+            let mut buffer = Buffer::empty(area);
+            Widget::render(pane, area, &mut buffer);
+            buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+
+        assert!(render(&mut pane).contains("line-79"));
+        pane.scroll_to_top();
+        assert!(render(&mut pane).contains("line-00"));
+        pane.scroll_down(30);
+        let middle = render(&mut pane);
+        assert!(middle.contains("line-30"), "{middle}");
+        pane.scroll_to_bottom();
+        assert!(render(&mut pane).contains("line-79"));
+    }
+
+    #[test]
+    fn incoming_messages_keep_the_history_at_the_same_rows() {
+        for width in [80, 120] {
+            let mut pane = ChatViewPane::new("Alice");
+            let mut long = message("long", ui::now_ms());
+            long.text = (0..80).map(|i| format!("line-{i:02}\n")).collect();
+            pane.messages.push(long);
+            let area = Rect::new(0, 0, width, 20);
+            let render = |pane: &mut ChatViewPane| {
+                let mut buffer = Buffer::empty(area);
+                Widget::render(pane, area, &mut buffer);
+                buffer
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            render(&mut pane);
+            pane.scroll_to_top();
+            pane.scroll_down(30);
+            assert!(render(&mut pane).contains("line-30"));
+
+            let mut new = message("new", ui::now_ms());
+            new.text = "new message\n".repeat(30);
+            pane.messages.push(new);
+            pane.on_new_message();
+            assert!(render(&mut pane).contains("line-30"));
+            pane.scroll_to_bottom();
+            assert!(render(&mut pane).contains("new message"));
+        }
+    }
+
+    #[test]
+    fn resizing_keeps_the_reader_in_the_same_long_message() {
+        let mut pane = ChatViewPane::new("Alice");
+        let mut long = message("long", ui::now_ms());
+        long.text = (0..80).map(|i| format!("line-{i:02}\n")).collect();
+        pane.messages.push(long);
+        let render = |pane: &mut ChatViewPane, width| {
+            let area = Rect::new(0, 0, width, 20);
+            let mut buffer = Buffer::empty(area);
+            Widget::render(pane, area, &mut buffer);
+            buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        render(&mut pane, 80);
+        pane.scroll_to_top();
+        pane.scroll_down(30);
+        assert!(render(&mut pane, 80).contains("line-30"));
+        assert!(render(&mut pane, 120).contains("line-30"));
+    }
+
+    #[test]
+    fn resizing_reflows_the_message_without_jumping_to_its_end() {
+        let mut pane = ChatViewPane::new("Alice");
+        let mut long = message("long", ui::now_ms());
+        long.text = (0..100)
+            .map(|i| format!("line-{i:02} {}\n", "word ".repeat(12)))
+            .collect();
+        pane.messages.push(long);
+        let render = |pane: &mut ChatViewPane, width| {
+            let area = Rect::new(0, 0, width, 20);
+            let mut buffer = Buffer::empty(area);
+            Widget::render(pane, area, &mut buffer);
+            buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        render(&mut pane, 80);
+        pane.scroll_to_top();
+        pane.scroll_down(80);
+        let before = render(&mut pane, 80);
+        let first = (0usize..100)
+            .find(|i| before.contains(&format!("line-{i:02}")))
+            .unwrap();
+        let after = render(&mut pane, 120);
+        assert!(
+            (first.saturating_sub(2)..=(first + 2).min(99))
+                .any(|i| after.contains(&format!("line-{i:02}")))
+        );
+        assert!(!after.contains("line-99"));
     }
 }
