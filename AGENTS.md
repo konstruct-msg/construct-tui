@@ -70,7 +70,7 @@ A change on the delivery or crypto path answers three questions in its commit me
 - **`construct-client` knows no front end; the compiler holds the line** (`the_client_crate_depends_on_no_front_end`). `app.rs` sends `ClientCommand`s and renders `ClientEvent`s; it never calls into the client or waits on it.
 - **Nothing two clients must compute identically lives in the front end.** Key material stays in the client; the safety number is the core's `compute_safety_number` over device ids. A decision in `app.rs` is one the desktop shell must make again.
 - **Front-end preferences are the front end's**: the theme is `ui.json` (`src/theme.rs`), not the client's `config.json`.
-- **Content types:** values come from the generated enum (`ContentType::SessionPing as u8`), never `= 25`. What to do with one is `construct-protos/conformance/knst_content_types.json`, read by `knst::tests::content_type_vectors_match_this_table` (`build.rs` exports `CONSTRUCT_PROTOS_DIR`). A new type adds its row there in the same change.
+- **Content types:** the core reads and classifies KNST frames. Outgoing values come from the generated enum (`ContentType::SessionPing as u8`), never `= 25`; do not recreate the core's incoming classification in the screens.
 - **`construct-engine` does not come back** — no `EngineAdapter`, no `UiEvent`/`PlatformAction` façade.
 - **Do not depend on `construct-transport`.** It is the iOS QUIC pipe wanting a pinned gateway cert; the TUI speaks HTTP/2 with the platform trust store (QUIC to the H2 host times out). `decisions/tui-in-tree-grpc.md`.
 - **Screens and `app.rs` do not import `h3` / `quinn` / `construct-core`**; crypto goes through the client's `orchestrator_task`, network through its `grpc/`.
