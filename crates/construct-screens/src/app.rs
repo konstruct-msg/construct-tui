@@ -359,6 +359,7 @@ impl App {
                         timestamp_ms: ui::now_ms(),
                         delivery: Delivery::Pending,
                     });
+                    self.chat_view.on_new_message();
                 }
                 self.status = "Message sent".into();
             }
@@ -916,8 +917,8 @@ impl App {
                 KeyCode::Char('s') if key.modifiers == KeyModifiers::NONE => {
                     self.screen = Screen::Settings;
                 }
-                KeyCode::PageUp | KeyCode::Char('u') => self.chat_view.scroll_up(10),
-                KeyCode::PageDown | KeyCode::Char('d') => self.chat_view.scroll_down(10),
+                KeyCode::PageUp | KeyCode::Char('u') => self.chat_view.page_up(),
+                KeyCode::PageDown | KeyCode::Char('d') => self.chat_view.page_down(),
                 KeyCode::Up | KeyCode::Char('k') => self.chat_view.scroll_up(1),
                 KeyCode::Down | KeyCode::Char('j') => self.chat_view.scroll_down(1),
                 KeyCode::Home => self.chat_view.scroll_to_top(),
@@ -1535,5 +1536,49 @@ mod tests {
         }
         key(&mut app, KeyCode::Char('s'));
         assert_eq!(app.screen, Screen::Settings);
+    }
+
+    #[tokio::test]
+    async fn keyboard_can_read_a_long_message_without_losing_a_draft() {
+        let mut app = App::new(AppConfig {
+            server_url: "https://example.invalid".into(),
+            transport: TransportConfig::Direct,
+            no_encrypt: false,
+            pq_active: false,
+            theme: ThemeMode::Mono,
+        });
+        app.screen = Screen::Main;
+        app.open_peer = Some("alice".into());
+        app.set_focus(Focus::ChatView);
+        app.chat_view.compose = "draft".into();
+        app.chat_view.messages.push(ChatMessage {
+            id: "long".into(),
+            kind: MessageKind::Received,
+            text: (0..100).map(|i| format!("line-{i:02}\n")).collect(),
+            timestamp_ms: ui::now_ms(),
+            delivery: Delivery::Sent,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let draw = |app: &mut App, terminal: &mut Terminal<TestBackend>| {
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        assert!(draw(&mut app, &mut terminal).contains("line-99"));
+        key(&mut app, KeyCode::Home);
+        assert!(draw(&mut app, &mut terminal).contains("line-00"));
+        key(&mut app, KeyCode::PageDown);
+        let page = draw(&mut app, &mut terminal);
+        assert!(!page.contains("line-00"));
+        assert!(page.contains("line-20"));
+        key(&mut app, KeyCode::End);
+        assert!(draw(&mut app, &mut terminal).contains("line-99"));
+        assert_eq!(app.chat_view.compose, "draft");
+        assert_eq!(app.focus, Focus::ChatView);
     }
 }
