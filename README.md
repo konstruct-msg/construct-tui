@@ -52,18 +52,18 @@ Visual tokens and shared panel, text, selection, and state styles live in `const
 
 | Dependency | Version |
 |------------|---------|
-| Rust toolchain | stable ≥ 1.96 (matches `construct-core`) |
+| Rust toolchain | stable ≥ 1.100 (matches `construct-core`) |
 | Sibling checkouts | `../construct-core`, `../construct-protos` |
 | `libsqlcipher` | bundled (no system install needed) |
 
 ```bash
 # macOS
 brew install rustup
-rustup toolchain install 1.96.0
+rustup toolchain install 1.100.0
 
 # Debian / Ubuntu
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-rustup toolchain install 1.96.0
+rustup toolchain install 1.100.0
 ```
 
 Layout expected by `Cargo.toml`:

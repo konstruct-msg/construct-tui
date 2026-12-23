@@ -89,7 +89,7 @@ Keys, ciphertexts and wire payloads are bytes end to end (protobuf `bytes` or CF
 
 ### Build and test
 
-Toolchain stable **1.96** (`rust-toolchain.toml`; core's `rust-version` is 1.96, an older host fails with an error that looks like a crate problem). Default features include `post-quantum`; there is no `ice` feature. Do not copy `.proto` files (the client's `build.rs` reads `CONSTRUCT_PROTOS_DIR`). Siblings under `~/Code/`: `construct-client`, `construct-core`, `construct-protos`.
+Toolchain stable **1.100** (`rust-toolchain.toml`; core's `rust-version` is 1.100, an older host fails with an error that looks like a crate problem). Default features include `post-quantum`; there is no `ice` feature. Do not copy `.proto` files (the client's `build.rs` reads `CONSTRUCT_PROTOS_DIR`). Siblings under `~/Code/`: `construct-client`, `construct-core`, `construct-protos`.
 
 ```bash
 cargo build --release   # target/release/konstruct
