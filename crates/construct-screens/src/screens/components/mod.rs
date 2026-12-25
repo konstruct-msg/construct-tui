@@ -14,7 +14,7 @@ pub mod scrollbar;
 
 pub use avatar::Avatar;
 pub use banner::Banner;
-pub use bubble::{Bubble, BubbleSize, Delivery};
+pub use bubble::{Bubble, Delivery};
 pub use chat_row::ContactRow;
 pub use composer::Composer;
 pub use dialog::Dialog;
