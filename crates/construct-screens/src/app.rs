@@ -361,7 +361,7 @@ impl App {
                     });
                     self.chat_view.on_new_message();
                 }
-                self.status = "Message sent".into();
+                self.status = "Message queued".into();
             }
             ClientEvent::History { peer_id, messages } => {
                 if self.open_peer.as_deref() != Some(peer_id.as_str()) {
@@ -606,8 +606,15 @@ impl App {
             BridgeEvent::MessageDeleted { message_id, .. } => {
                 self.chat_view.messages.retain(|m| m.id != message_id);
             }
-            BridgeEvent::MessageDelivered { message_id: _ } => {
-                // TODO: update delivery indicator
+            BridgeEvent::MessageDelivered { message_id } => {
+                if let Some(row) = self
+                    .chat_view
+                    .messages
+                    .iter_mut()
+                    .find(|row| row.id == message_id && row.kind == MessageKind::Sent)
+                {
+                    row.delivery = Delivery::Delivered;
+                }
             }
             BridgeEvent::StreamStatus { connected } => {
                 let g = self.theme.tokens().glyphs;
@@ -1475,6 +1482,31 @@ mod tests {
 
     fn key(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[tokio::test]
+    async fn delivery_receipt_updates_only_the_matching_outgoing_row() {
+        let mut app = App::new(AppConfig {
+            server_url: "https://example.invalid".into(),
+            transport: TransportConfig::Direct,
+            no_encrypt: false,
+            pq_active: false,
+            theme: ThemeMode::Mono,
+        });
+        app.open_peer = Some("peer".into());
+        for id in ["first", "second"] {
+            app.handle_client_event(ClientEvent::MessageQueued {
+                contact_id: "peer".into(),
+                message_id: id.into(),
+                text: id.into(),
+                quote: None,
+            });
+        }
+        app.handle_client_event(ClientEvent::Bridge(BridgeEvent::MessageDelivered {
+            message_id: "second".into(),
+        }));
+        assert_eq!(app.chat_view.messages[0].delivery, Delivery::Pending);
+        assert_eq!(app.chat_view.messages[1].delivery, Delivery::Delivered);
     }
 
     #[tokio::test]
