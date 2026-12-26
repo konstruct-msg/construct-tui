@@ -1,4 +1,4 @@
-//! Keys and pastes from the terminal, as a channel the run loop selects on.
+//! Keys, pastes and resize notifications from the terminal.
 
 use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEvent};
 use futures::StreamExt;
@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 pub enum Event {
     Key(KeyEvent),
     Paste(String),
+    Resize,
 }
 
 pub struct EventHandler {
@@ -24,6 +25,7 @@ impl EventHandler {
                 let event = match evt {
                     CrosstermEvent::Key(key) => Event::Key(key),
                     CrosstermEvent::Paste(text) => Event::Paste(text),
+                    CrosstermEvent::Resize(..) => Event::Resize,
                     _ => continue,
                 };
                 if tx.send(event).is_err() {
