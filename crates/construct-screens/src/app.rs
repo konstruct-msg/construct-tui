@@ -278,6 +278,7 @@ impl App {
             ClientEvent::Started(contacts) => {
                 self.finish_registration_screen();
                 self.enter_main(contacts);
+                self.client.send(ClientCommand::LoadChatSummaries);
             }
             ClientEvent::NeedsPassphrase => {
                 self.finish_registration_screen();
@@ -351,6 +352,14 @@ impl App {
                 text,
                 ..
             } => {
+                if let Some(contact) = self
+                    .chat_list
+                    .contacts
+                    .iter_mut()
+                    .find(|row| row.id == contact_id)
+                {
+                    contact.last_message = Some(text.clone());
+                }
                 if self.open_peer.as_deref() == Some(contact_id.as_str()) {
                     self.chat_view.messages.push(ChatMessage {
                         id: message_id,
@@ -363,6 +372,30 @@ impl App {
                 }
                 self.status = "Message queued".into();
             }
+            ClientEvent::ChatSummaries(summaries) => {
+                if matches!(self.screen, Screen::Onboarding) {
+                    return;
+                }
+                for summary in summaries {
+                    if let Some(contact) = self
+                        .chat_list
+                        .contacts
+                        .iter_mut()
+                        .find(|row| row.id == summary.peer_id)
+                    {
+                        contact.last_message = summary.preview;
+                        contact.unread = summary.unread as usize;
+                    } else {
+                        self.chat_list.add_contact(Contact {
+                            display_name: construct_client::names::generated(&summary.peer_id),
+                            id: summary.peer_id,
+                            unread: summary.unread as usize,
+                            last_message: summary.preview,
+                        });
+                    }
+                }
+            }
+            ClientEvent::ChatMatches { .. } | ClientEvent::Transcript { .. } => {}
             ClientEvent::History { peer_id, messages } => {
                 if self.open_peer.as_deref() != Some(peer_id.as_str()) {
                     return; // the user has moved on
@@ -682,6 +715,23 @@ impl App {
     // ── Event handling ──────────────────────────────────────────────────────────
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        let before = self.visible_chat();
+        self.apply_key(key);
+        let after = self.visible_chat();
+        if before != after {
+            self.client.send(ClientCommand::SetVisibleChat(after));
+        }
+    }
+
+    fn visible_chat(&self) -> Option<String> {
+        if matches!(self.screen, Screen::Main) && self.focus != Focus::ContactList {
+            self.open_peer.clone()
+        } else {
+            None
+        }
+    }
+
+    fn apply_key(&mut self, key: KeyEvent) {
         if key.kind != KeyEventKind::Press {
             return;
         }
@@ -1507,6 +1557,43 @@ mod tests {
         }));
         assert_eq!(app.chat_view.messages[0].delivery, Delivery::Pending);
         assert_eq!(app.chat_view.messages[1].delivery, Delivery::Delivered);
+    }
+
+    #[tokio::test]
+    async fn a_closed_chat_shows_its_stored_preview_and_unread_count() {
+        use construct_client::local_store::ChatSummary;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut app = App::new(AppConfig {
+            server_url: "https://example.invalid".into(),
+            transport: TransportConfig::Direct,
+            no_encrypt: false,
+            pq_active: false,
+            theme: ThemeMode::Mono,
+        });
+        app.enter_main(vec![StoredContact {
+            user_id: "bob".into(),
+            display_name: "Bob".into(),
+            ..Default::default()
+        }]);
+        app.handle_client_event(ClientEvent::ChatSummaries(vec![ChatSummary {
+            peer_id: "bob".into(),
+            preview: Some("Stored preview".into()),
+            timestamp_ms: Some(10),
+            unread: 7,
+        }]));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let screen = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(screen.contains("Stored preview"));
+        assert!(screen.contains("7"));
+        assert_eq!(app.chat_list.contacts[0].unread, 7);
     }
 
     #[tokio::test]
