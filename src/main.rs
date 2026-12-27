@@ -187,6 +187,7 @@ async fn run(mut app: App, terminal: &mut tui::Tui) -> Result<()> {
             Some(event) = events.next() => match event {
                 event::Event::Key(key) => app.handle_key(key),
                 event::Event::Paste(text) => app.handle_paste(&text),
+                event::Event::Resize => {} // The next draw reads the terminal's new size.
             },
             wake = app.wake() => app.on_wake(wake),
         }
